@@ -49,6 +49,7 @@ The speakers must be on and within Bluetooth range. You don't need to pair them 
 
 - The speakers accept **only one Bluetooth control connection at a time**. While the app is connected, the ConneX app on your phone can't connect. Quit Edifier Volume if you need ConneX.
 - At the start of each series of key presses, the app reads the speakers' actual volume first, since it may have been changed with the remote. If the speakers don't answer, it sends nothing.
+- **Raising the volume is rate-limited** to 10 steps per second: extra presses are dropped, not queued. Key presses delivered late (for example after the Mac froze for a moment) can't raise the volume or unmute. Lowering the volume is never limited.
 - After the app is updated or rebuilt, macOS may no longer recognize its Accessibility permission. Remove EdifierVolume from the list with "−", then add it again with "+".
 
 ## Building from source

@@ -17,6 +17,9 @@
 import AppKit
 import CoreBluetooth
 import ServiceManagement
+import os
+
+let log = Logger(subsystem: "local.edifier.volume", category: "keys")
 
 let serviceUUID = CBUUID(string: "48097F01-1A48-11E9-AB14-D663BD873D93")
 let notifyUUID = CBUUID(string: "48090001-1A48-11E9-AB14-D663BD873D93")
@@ -36,6 +39,16 @@ func frame(_ cmd: UInt8, _ payload: [UInt8] = []) -> Data {
     return Data(f)
 }
 
+/// Safety limits for raising the volume. Lowering it is never limited.
+enum Safety {
+    /// At most one step up per interval (10 steps per second), whatever the number of presses.
+    static let minUpInterval: TimeInterval = 0.1
+    /// Steps up that can pile up while the current volume is being read.
+    static let maxPendingUp = 2
+    /// Presses delivered later than this (e.g. while the Mac was frozen) can't raise the volume.
+    static let staleAfter: TimeInterval = 0.5
+}
+
 // MARK: - Speakers (Bluetooth LE)
 
 final class Speaker: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
@@ -51,8 +64,10 @@ final class Speaker: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     private var writeChar: CBCharacteristic?
     private var rx = Data()
     private var lastStepAt = Date.distantPast
+    private var lastUpAt = Date.distantPast
     private var pendingDelta = 0
     private var pendingMute = false
+    private var pendingUnmuteAllowed = true
     private var readInFlight = false
     private var readToken = 0
     /// Level to restore after Cmd + Mute. Forgotten as soon as the volume changes any other way.
@@ -67,12 +82,20 @@ final class Speaker: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
 
     /// Cmd + volume. At the start of each series of presses, the actual volume is read first
     /// (it may have been changed with the remote); following presses chain without re-reading.
+    /// Raising is rate-limited (see Safety): extra presses are dropped, not queued.
     func step(_ delta: Int) {
         let now = Date()
+        if delta > 0 {
+            guard now.timeIntervalSince(lastUpAt) >= Safety.minUpInterval else {
+                log.debug("up dropped (rate limit)")
+                return
+            }
+            lastUpAt = now
+        }
         let newBurst = now.timeIntervalSince(lastStepAt) > 1.0
         lastStepAt = now
         levelBeforeMute = nil
-        pendingDelta += delta
+        pendingDelta = min(pendingDelta + delta, Safety.maxPendingUp)
         if newBurst || level == nil || readInFlight { requestLevel() } else { applyPending() }
     }
 
@@ -84,8 +107,10 @@ final class Speaker: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     /// Cmd + Mute: always decided on a freshly read volume.
-    func toggleMute() {
+    /// With allowUnmute false (late press), it can mute but never bring the sound back.
+    func toggleMute(allowUnmute: Bool = true) {
         pendingMute = true
+        pendingUnmuteAllowed = allowUnmute
         requestLevel()
     }
 
@@ -149,7 +174,7 @@ final class Speaker: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
                 if actual > 0 {
                     write(0)
                     levelBeforeMute = actual
-                } else {
+                } else if pendingUnmuteAllowed {
                     let restore = min(levelBeforeMute ?? 5, maxLevel)
                     levelBeforeMute = nil
                     write(restore)
@@ -300,7 +325,8 @@ struct Shortcut: Codable, Equatable {
 
 final class ShortcutTap {
     var shortcuts: [Action: Shortcut] = [:]
-    var handler: ((Action) -> Void)?
+    /// Called with the action and the event's timestamp (seconds since startup, 0 if unknown).
+    var handler: ((Action, TimeInterval) -> Void)?
     /// When set, the next key combination is captured instead of triggered (nil = cancelled).
     var recorder: ((Shortcut?) -> Void)?
     /// Called when a key without a modifier is rejected while recording.
@@ -358,7 +384,8 @@ final class ShortcutTap {
             }
             guard let action = match(.key, code, mods) else { return false }
             swallowedKeyUps.insert(code)
-            if !(isRepeat && action == .mute) { DispatchQueue.main.async { self.handler?(action) } }
+            let ts = NSEvent(cgEvent: event)?.timestamp ?? 0
+            if !(isRepeat && action == .mute) { DispatchQueue.main.async { self.handler?(action, ts) } }
             return true
         }
 
@@ -373,7 +400,8 @@ final class ShortcutTap {
             return true
         }
         guard let action = match(.media, code, mods) else { return false }
-        if isDown && !(isRepeat && action == .mute) { DispatchQueue.main.async { self.handler?(action) } }
+        let ts = ns.timestamp
+        if isDown && !(isRepeat && action == .mute) { DispatchQueue.main.async { self.handler?(action, ts) } }
         return true // swallow press and release: the Mac's own volume doesn't change
     }
 
@@ -578,7 +606,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         keys.shortcuts = loadShortcuts()
         speaker.onChange = { [weak self] in self?.refresh() }
-        keys.handler = { [weak self] action in self?.handle(action) }
+        keys.handler = { [weak self] action, timestamp in self?.handle(action, timestamp: timestamp) }
         keys.onRejected = { [weak self] in
             self?.hud.message(L("hud.needModifier"), detail: L("hud.needModifier.detail"),
                               symbol: "keyboard", hideAfter: nil)
@@ -607,7 +635,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refresh()
     }
 
-    func handle(_ action: Action) {
+    func handle(_ action: Action, timestamp: TimeInterval) {
+        // A press delivered late (Mac frozen, then catching up) must not raise the volume.
+        let age = ProcessInfo.processInfo.systemUptime - timestamp
+        let late = timestamp > 0 && age > Safety.staleAfter && age < 3600
+        log.debug("\(action.rawValue, privacy: .public) age=\(age, format: .fixed(precision: 3), privacy: .public)s late=\(late, privacy: .public)")
+        if late && action == .up { return }
         guard speaker.state == .ready else {
             if menuOpen { return }
             hud.message(L("hud.notConnected"), detail: L("hud.notConnected.detail"),
@@ -617,7 +650,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch action {
         case .up: speaker.step(+1)
         case .down: speaker.step(-1)
-        case .mute: speaker.toggleMute()
+        case .mute: speaker.toggleMute(allowUnmute: !late)
         }
         // If the volume must be read first, the overlay updates when the reply arrives.
         showHUDOnNextChange = true
