@@ -1,0 +1,42 @@
+/* Actions */
+"action.up" = "Monter le volume";
+"action.down" = "Baisser le volume";
+"action.mute" = "Couper / rétablir le son";
+
+/* Key names */
+"media.volumeUp" = "Volume +";
+"media.volumeDown" = "Volume −";
+"media.mute" = "Muet";
+"media.playPause" = "Lecture/Pause";
+"media.next" = "Suivant";
+"media.previous" = "Précédent";
+"key.space" = "Espace";
+"shortcut.none" = "Aucun";
+
+/* Menu */
+"status.ready" = "S3000MKII · volume %1$@ / %2$ld";
+"status.connecting" = "Connexion aux enceintes…";
+"status.searching" = "Recherche des enceintes…";
+"status.bluetoothOff" = "Bluetooth désactivé ou non autorisé";
+"menu.shortcuts" = "Raccourcis clavier";
+"menu.resetShortcuts" = "Rétablir les raccourcis par défaut";
+"menu.allowShortcuts" = "Autoriser les raccourcis clavier…";
+"menu.openAtLogin" = "Ouvrir au démarrage du Mac";
+"menu.reconnect" = "Reconnecter les enceintes";
+"menu.quit" = "Quitter";
+
+/* Overlay */
+"hud.title" = "Enceintes Edifier";
+"hud.notConnected" = "Enceintes non connectées";
+"hud.notConnected.detail" = "Vérifie qu'elles sont allumées";
+"hud.notAllowed" = "Raccourcis non autorisés";
+"hud.notAllowed.detail" = "Active Edifier Volume dans Accessibilité";
+"hud.newShortcut" = "Nouveau raccourci : %@";
+"hud.newShortcut.detail" = "Appuie sur la combinaison · Échap pour annuler";
+"hud.needModifier" = "Ajoute ⌘, ⌥ ou ⌃";
+"hud.needModifier.detail" = "Ou utilise une touche F1–F20 ou une touche média";
+"hud.shortcutSaved" = "Raccourci : %@";
+"hud.shortcutRemoved" = "« %@ » n'a plus de raccourci";
+
+/* Alerts */
+"alert.loginItemFailed" = "Impossible de modifier l'ouverture au démarrage";
